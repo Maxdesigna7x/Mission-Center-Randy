@@ -231,10 +231,11 @@ fn magpie_command(socket_addr: &str) -> std::process::Command {
             .arg(executable());
         cmd
     } else {
-        std::process::Command::new(executable())
+        std::process::Command::new(crate::config::bundle().join("randy-magpie"))
     };
 
     command
+        .env("MC_MAGPIE_HW_DB",crate::config::bundle().join("hw.db"))
         .env_remove("LD_PRELOAD")
         .stdout(std::process::Stdio::inherit())
         .stderr(std::process::Stdio::inherit())

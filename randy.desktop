@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Mission Center Randy
+Comment=Aplicaciones, procesos y tráfico TCP
+Exec=mission-center-randy
+Icon=io.github.Maxdesigna7x.MissionCenterRandy
+Terminal=false
+Categories=System;Monitor;
+StartupNotify=true

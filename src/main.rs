@@ -19,7 +19,7 @@
  */
 
 use application::MissionCenterApplication;
-use config::{APP_ID, GETTEXT_PACKAGE, LOCALEDIR, PKGDATADIR};
+use config::{APP_ID, GETTEXT_PACKAGE};
 use gettextrs::{bind_textdomain_codeset, bindtextdomain, textdomain};
 use gtk::gio::Settings;
 use gtk::{gio, glib, prelude::*};
@@ -492,18 +492,14 @@ fn app_id(fallback: String) -> String {
 }
 
 fn main() {
-    bindtextdomain(GETTEXT_PACKAGE, LOCALEDIR).expect("Unable to bind the text domain");
+    let bundle = config::bundle();
+    std::env::set_var("GSETTINGS_SCHEMA_DIR", bundle.join("schemas"));
+    bindtextdomain(GETTEXT_PACKAGE, bundle.join("locale")).expect("Unable to bind the text domain");
     bind_textdomain_codeset(GETTEXT_PACKAGE, "UTF-8")
         .expect("Unable to set the text domain encoding");
     textdomain(GETTEXT_PACKAGE).expect("Unable to switch to the text domain");
 
-    let gresource_dir = if let Ok(gresource_dir) = std::env::var("MC_RESOURCE_DIR") {
-        gresource_dir
-    } else {
-        PKGDATADIR.to_owned()
-    };
-
-    let resources = gio::Resource::load(&format!("{gresource_dir}/missioncenter.gresource"))
+    let resources = gio::Resource::load(bundle.join("missioncenter.gresource"))
         .expect("Could not load resources");
     gio::resources_register(&resources);
 

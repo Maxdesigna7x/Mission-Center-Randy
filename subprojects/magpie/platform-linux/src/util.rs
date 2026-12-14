@@ -124,15 +124,8 @@ pub fn hardware_db() -> &'static Path {
 
     MC_MAGPIE_HW_DB
         .get_or_init(|| {
-            if let Ok(path) = std::env::var("MC_MAGPIE_HW_DB") {
-                PathBuf::from(path).canonicalize().unwrap_or_else(|e| {
-                    log::error!("Failed to canonicalize hardware database location: {e}. Using default location");
-                    PathBuf::from("/usr/share/missioncenter/hw.db")
-                })
-            } else {
-                log::debug!("MC_MAGPIE_HW_DB not set, using default hardware database location");
-                PathBuf::from("/usr/share/missioncenter/hw.db")
-            }
+            std::env::var_os("MC_MAGPIE_HW_DB").map(PathBuf::from)
+                .unwrap_or_else(|| std::env::current_exe().unwrap().with_file_name("hw.db"))
         })
         .as_path()
 }

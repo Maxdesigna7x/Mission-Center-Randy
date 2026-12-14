@@ -1,5 +1,8 @@
-pub static VERSION: &str = "1.2.0-local";
-pub static GETTEXT_PACKAGE: &str = "missioncenter";
-pub static LOCALEDIR: &str = "/usr/share/locale";
-pub static PKGDATADIR: &str = "/usr/share/missioncenter";
-pub static APP_ID: &str = "io.missioncenter.MissionCenter.Local";
+pub static VERSION: &str = "1.2.0-randy.1";
+pub static GETTEXT_PACKAGE: &str = "mission-center-randy";
+pub static APP_ID: &str = "io.github.Maxdesigna7x.MissionCenterRandy";
+
+pub fn bundle() -> std::path::PathBuf {
+    std::env::current_exe().expect("No se encontró el ejecutable")
+        .parent().unwrap().to_path_buf()
+}

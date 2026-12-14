@@ -72,7 +72,7 @@ mod imp {
     impl Default for MissionCenterApplication {
         fn default() -> Self {
             Self {
-                settings: gio::Settings::new("io.missioncenter.MissionCenter"),
+                settings: gio::Settings::new(crate::config::APP_ID),
                 sys_info: RefCell::new(None),
                 window: RefCell::new(None),
                 apps_icons_cache: Cell::new(None),
@@ -514,8 +514,8 @@ impl MissionCenterApplication {
         };
 
         let about = adw::AboutDialog::builder()
-            .application_name("Mission Center")
-            .application_icon("io.missioncenter.MissionCenter")
+            .application_name("Mission Center Randy")
+            .application_icon(crate::config::APP_ID)
             .developer_name("Mission Center Developers")
             .developers(["Romeo Calota", "QwertyChouskie", "jojo2357", "Jan Luca"])
             .translator_credits(i18n("translator-credits"))
