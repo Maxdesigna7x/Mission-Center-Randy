@@ -52,7 +52,7 @@ pub fn sorter(column_view: &gtk::ColumnView) -> impl IsA<gtk::Sorter> {
 pub fn label_formatter(label: &LabelCell, value: glib::Value) {
     let cpu_usage: f32 = value.get().unwrap();
     let mut buffer = ArrayString::<8>::new();
-    let _ = write!(&mut buffer, "{}%", cpu_usage.round() as u32);
+    let _ = write!(&mut buffer, "{:.1}%", cpu_usage);
     label.set_label(buffer.as_str());
     set_label_zero(label, cpu_usage);
 }

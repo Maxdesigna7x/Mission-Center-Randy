@@ -136,8 +136,16 @@ macro_rules! label_cell_factory {
                     .as_ref()
             };
 
+            let total = model.content_type() == ContentType::SectionHeader
+                && model.id().starts_with("total-")
+                && $property != "pid";
+            if total {
+                label.add_css_class("heading");
+            } else {
+                label.remove_css_class("heading");
+            }
             match model.content_type() {
-                $skip_content => {
+                $skip_content if !total => {
                     label.set_label("");
                     return;
                 }

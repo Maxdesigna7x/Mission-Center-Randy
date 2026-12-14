@@ -37,6 +37,7 @@ use crate::table_view::{
 use crate::widgets::Placeholder;
 
 pub mod actions;
+mod groups;
 
 mod imp {
     use super::*;
@@ -83,11 +84,13 @@ mod imp {
                 process_action_bar: TemplateChild::default(),
 
                 apps_section: RowModelBuilder::new()
+                    .id("total-apps")
                     .name(&i18n("Apps"))
                     .content_type(ContentType::SectionHeader)
                     .section_type(SectionType::FirstSection)
                     .build(),
                 processes_section: RowModelBuilder::new()
+                    .id("total-other")
                     .name(&i18n("Processes"))
                     .content_type(ContentType::SectionHeader)
                     .section_type(SectionType::SecondSection)
@@ -268,14 +271,10 @@ impl AppsPage {
             row_sorter.changed(gtk::SorterChange::Different)
         }
 
-        if readings.network_stats_error.is_some() {
-            imp.table_view
-                .get()
-                .imp()
-                .network_usage_column
-                .set_visible(false);
-        }
-
+        imp.table_view
+            .imp()
+            .network_usage_column
+            .set_visible(readings.network_stats_error.is_none());
         if readings.mem_info.swap_total == 0 {
             imp.table_view.get().imp().swap_column.set_visible(false);
         }
@@ -287,6 +286,8 @@ impl AppsPage {
         let imp = self.imp();
 
         let mut buffer = ArrayString::<64>::new();
+        let mut processes = readings.running_processes.clone();
+        let other = groups::split(&mut readings.running_apps, &mut processes);
         let running_apps_len = readings.running_apps.len() as u32;
         let _ = write!(&mut buffer, "{}", running_apps_len);
         imp.h1.set_label(&ni18n_f(
@@ -296,39 +297,62 @@ impl AppsPage {
             &[buffer.as_str()],
         ));
 
-        buffer.clear();
-        let running_processes_len = readings.running_processes.len() as u32;
-        let _ = write!(&mut buffer, "{}", running_processes_len);
-        imp.h2.set_label(&ni18n_f(
-            "{} Running Process",
-            "{} Running Processes",
-            running_processes_len,
-            &[buffer.as_str()],
-        ));
-
         imp.table_view.imp().update_column_titles(readings);
 
-        let mut process_model_map = HashMap::new();
-        let root_process = readings.running_processes.keys().min().unwrap_or(&1);
-        if let Some(init) = readings.running_processes.get(root_process) {
-            update_processes(
-                &readings.running_processes,
-                init.children.clone().drain(..).collect(),
-                &imp.processes_section.children(),
-                &imp.app_icons.borrow(),
-                &Default::default(),
-                imp.table_view.imp().use_merged_stats.get(),
-                SectionType::SecondSection,
-                None,
-                &mut process_model_map,
+        let mut apps_total = magpie_types::processes::ProcessUsageStats::default();
+        let mut other_total = magpie_types::processes::ProcessUsageStats::default();
+        for (pid, p) in &processes {
+            if other.contains(pid) {
+                other_total.merge(&p.usage_stats);
+            } else {
+                apps_total.merge(&p.usage_stats);
+            }
+        }
+        crate::table_view::set_stats(&imp.apps_section, &apps_total);
+        crate::table_view::set_stats(&imp.processes_section, &other_total);
+        imp.apps_section.set_name(format!(
+            "{} ({} PID)",
+            i18n("Apps"),
+            processes.len() - other.len()
+        ));
+        imp.processes_section
+            .set_name(format!("{} ({})", i18n("Processes"), other.len()));
+        let ram = crate::to_human_readable_nice(
+            (apps_total.memory_usage + other_total.memory_usage) as f32,
+            &crate::DataType::MemoryBytes,
+        );
+        imp.h2.set_label(&format!(
+            "{} procesos · CPU {:.1}% · RAM {}",
+            processes.len(),
+            apps_total.cpu_usage + other_total.cpu_usage,
+            ram
+        ));
+        imp.h2.set_tooltip_text(Some("RAM proporcional (PSS) cuando está disponible. Los subtotales incluyen todos los PID, incluso al buscar. Red TCP suma envío y recepción de conexiones visibles. No incluye UDP ni conexiones fugaces."));
+        if std::env::var_os("MC_CHECK").is_some() {
+            eprintln!(
+                "Total {} PID, apps {} MiB, otros {} PID {} MiB, TCP {} B/s",
+                processes.len(),
+                apps_total.memory_usage >> 20,
+                other.len(),
+                other_total.memory_usage >> 20,
+                apps_total.network_usage + other_total.network_usage
             );
         }
-        imp.root_process.set(*root_process);
-
+        update_processes(
+            &processes,
+            other,
+            &imp.processes_section.children(),
+            &HashMap::new(),
+            &Default::default(),
+            false,
+            SectionType::SecondSection,
+            None,
+            &mut HashMap::new(),
+        );
         update_apps(
             &readings.running_apps,
-            &readings.running_processes,
-            &process_model_map,
+            &processes,
+            imp.table_view.imp().use_merged_stats.get(),
             &mut imp.app_icons.borrow_mut(),
             &imp.apps_section.children(),
         );

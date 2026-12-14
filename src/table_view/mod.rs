@@ -908,12 +908,12 @@ mod imp {
             } else {
                 let mut sum = 0.;
                 for proc in readings.running_processes.values() {
-                    sum += proc.usage_stats.network_usage.round();
+                    sum += proc.usage_stats.network_usage;
                 }
 
                 let label = crate::to_human_readable_nice(sum, &DataType::NetworkBytesPerSecond);
 
-                let _ = write!(&mut buffer, "{}\n{}", i18n("Network"), label);
+                let _ = write!(&mut buffer, "{} TCP\n{}", i18n("Network"), label);
             }
             self.network_usage_column.set_title(Some(buffer.as_str()));
 

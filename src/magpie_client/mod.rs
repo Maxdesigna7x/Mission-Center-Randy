@@ -55,6 +55,7 @@ macro_rules! cmd_flatpak_host {
 }
 
 mod client;
+mod local;
 
 pub type Pid = u32;
 
@@ -869,6 +870,7 @@ impl MagpieClient {
         magpie.start();
 
         let (running_processes, network_stats_error) = magpie.processes();
+        let mut sample = local::Sample::default();
         let mut readings = Readings {
             running_processes,
             network_stats_error,
@@ -884,6 +886,7 @@ impl MagpieClient {
             user_services: magpie.user_services(),
             system_services: magpie.system_services(),
         };
+        sample.refresh(&mut readings);
 
         readings
             .disks_info
@@ -952,6 +955,7 @@ impl MagpieClient {
 
             let timer = std::time::Instant::now();
             readings.running_apps = magpie.apps();
+            sample.refresh(&mut readings);
             g_debug!(
                 "MissionCenter::Perf",
                 "Running apps load took: {:?}",

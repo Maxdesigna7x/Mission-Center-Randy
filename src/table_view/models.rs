@@ -35,7 +35,7 @@ use crate::table_view::row_model::{ContentType, RowModel, RowModelBuilder, Secti
 pub fn update_apps(
     app_map: &HashMap<String, App>,
     process_map: &HashMap<u32, Process>,
-    process_model_map: &HashMap<u32, RowModel>,
+    merged: bool,
     app_icons: &mut HashMap<u32, LightCachedIcon>,
     list: &gio::ListStore,
 ) {
@@ -48,7 +48,7 @@ pub fn update_apps(
         let app_id = row_model.id();
         let app_id = app_id.to_string();
         if let Some(app) = app_map.get(&app_id) {
-            update_app(app, process_map, process_model_map, app_icons, row_model);
+            update_app(app, process_map, merged, app_icons, row_model);
 
             does_exist.insert(app_id);
         } else {
@@ -76,7 +76,7 @@ pub fn update_apps(
             .build();
         list.append(&row_model);
 
-        update_app(app, process_map, process_model_map, app_icons, row_model);
+        update_app(app, process_map, merged, app_icons, row_model);
     }
 }
 
@@ -256,7 +256,7 @@ pub fn update_services(
 fn update_app(
     app: &App,
     process_map: &HashMap<u32, Process>,
-    process_model_map: &HashMap<u32, RowModel>,
+    merged: bool,
     app_icons: &mut HashMap<u32, LightCachedIcon>,
     row_model: RowModel,
 ) {
@@ -280,43 +280,32 @@ fn update_app(
         .imp()
         .set_light_icon(LightCachedIcon::AppCachedKey(app.id.clone(), 24));
 
-    let mut has_died = HashSet::new();
-    let mut does_exist = HashSet::new();
-
-    list.iter::<RowModel>().flatten().for_each(|row_model| {
-        if primary_processes.contains(&row_model.pid()) {
-            does_exist.insert(row_model.pid());
-        } else {
-            has_died.insert(row_model.pid());
-        }
-    });
-
-    list.retain(|row_model| {
-        row_model
-            .downcast_ref::<RowModel>()
-            .map(|rm| !has_died.contains(&rm.pid()))
-            .unwrap_or(false)
-    });
-
     let mut usage_stats = ProcessUsageStats::default();
-
-    for process in primary_processes
-        .iter()
-        .filter_map(|pid| process_map.get(pid))
-    {
-        usage_stats.merge(&process.merged_usage_stats(&process_map));
-        app_icons.insert(
-            process.pid,
-            LightCachedIcon::AppCachedKey(app.id.clone(), 16),
-        );
-
-        if !does_exist.contains(&process.pid) {
-            if let Some(process_model) = process_model_map.get(&process.pid) {
-                list.append(process_model);
-            }
-        }
+    for pid in &app.pids {
+        usage_stats.merge(&process_map[pid].usage_stats);
+        app_icons.insert(*pid, LightCachedIcon::AppCachedKey(app.id.clone(), 16));
     }
-
+    update_processes(
+        process_map,
+        primary_processes,
+        &list,
+        app_icons,
+        &Default::default(),
+        merged,
+        SectionType::FirstSection,
+        None,
+        &mut HashMap::new(),
+    );
+    if std::env::var_os("MC_CHECK").is_some() {
+        eprintln!(
+            "{} {} PID {} MiB {:.2}% TCP {} B/s",
+            app.name,
+            app.pids.len(),
+            usage_stats.memory_usage >> 20,
+            usage_stats.cpu_usage,
+            usage_stats.network_usage
+        );
+    }
     set_stats(&row_model, &usage_stats);
 }
 
@@ -422,7 +411,7 @@ fn set_empty_stats(row_model: &RowModel) {
     set_stats(&row_model, &Default::default());
 }
 
-fn set_stats(row_model: &RowModel, usage_stats: &ProcessUsageStats) {
+pub fn set_stats(row_model: &RowModel, usage_stats: &ProcessUsageStats) {
     row_model.set_cpu_usage(usage_stats.cpu_usage);
     row_model.set_memory_usage(usage_stats.memory_usage);
     row_model.set_swap_usage(usage_stats.swap_usage);
