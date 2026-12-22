@@ -113,20 +113,30 @@ pub fn device_name(device_name_cache: &mut HashMap<String, String>, udi: &str) -
             max_key_len = modalias.len() as i32;
         }
 
-        for i in (min_key_len..max_key_len).rev() {
+        // Key by hardware identity and DB revision, not by a reusable interface name.
+        let cache = cache_path(hardware_db, &modalias);
+        if let Some(text) = cache.as_ref().and_then(|p| std::fs::read_to_string(p).ok()) {
+            if text.is_empty() { continue; }
+            device_name_cache.insert(udi.to_owned(), text.clone());
+            return Some(text);
+        }
+        let mut complete = true;
+        for i in (min_key_len..=max_key_len.min(modalias.len() as i32)).rev() {
             modalias.truncate(i as usize);
             let mut stmt =
-                match conn.prepare("SELECT value FROM models WHERE key LIKE ?1 || '%' LIMIT 1") {
+                match conn.prepare("SELECT value FROM models WHERE key LIKE ?1 ORDER BY rowid LIMIT 1") {
                     Ok(s) => s,
                     Err(e) => {
+                        complete = false;
                         log::warn!("Failed to find model: Prepare query failed: {e}");
                         continue;
                     }
                 };
             let mut query_result =
-                match stmt.query_map([modalias.trim()], |row| row.get::<usize, String>(0)) {
+                match stmt.query_map([format!("{}%", modalias.trim())], |row| row.get::<usize, String>(0)) {
                     Ok(qr) => qr,
                     Err(e) => {
+                        complete = false;
                         log::warn!("Failed to find model: Query map failed: {e}");
                         continue;
                     }
@@ -139,11 +149,34 @@ pub fn device_name(device_name_cache: &mut HashMap<String, String>, udi: &str) -
             };
 
             if let Some(model_name) = model_name {
+                save_cache(cache.as_deref(), &model_name);
                 device_name_cache.insert(udi.to_owned(), model_name.clone());
                 return Some(model_name);
             }
         }
+        if complete { save_cache(cache.as_deref(), ""); }
     }
 
     None
+}
+
+fn cache_path(db: &Path, alias: &str) -> Option<std::path::PathBuf> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let root = std::env::var_os("XDG_CACHE_HOME").map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".cache")))?;
+    let mut key = DefaultHasher::new();
+    (db, db.metadata().ok()?.modified().ok()?, alias).hash(&mut key);
+    Some(root.join("mission-center-randy/network").join(format!("{:016x}", key.finish())))
+}
+
+fn save_cache(path: Option<&Path>, name: &str) {
+    let Some(path) = path else { return };
+    if let Some(dir) = path.parent() {
+        if std::fs::create_dir_all(dir).is_err() { return; }
+        let tmp = path.with_extension(std::process::id().to_string());
+        if std::fs::write(&tmp, name).is_ok() {
+            let _ = std::fs::rename(tmp, path);
+        }
+    }
 }

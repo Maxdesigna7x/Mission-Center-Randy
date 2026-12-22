@@ -103,7 +103,7 @@ impl ProcessActionBar {
             let selected_item = column_view.selected_item();
             match selected_item.content_type() {
                 ContentType::Process | ContentType::App => {
-                    this.set_visible(true);
+                    this.set_visible(!crate::web_apps::shared(&selected_item.id()));
                 }
                 ContentType::SectionHeader => {}
                 _ => {

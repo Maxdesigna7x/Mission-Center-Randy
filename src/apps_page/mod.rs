@@ -150,6 +150,43 @@ mod imp {
             self.parent_constructed();
 
             let page_actions = gio::SimpleActionGroup::new();
+            let heat = gtk::ToggleButton::with_label("Mapa de calor");
+            heat.set_tooltip_text(Some("Resaltar el consumo alto de aplicaciones y procesos en azul"));
+            heat.add_css_class("randy-heat-toggle");
+            let toolbar = self
+                .process_action_bar
+                .parent()
+                .unwrap()
+                .downcast::<gtk::Box>()
+                .unwrap();
+            toolbar.prepend(&heat);
+            let css = gtk::CssProvider::new();
+            css.load_from_string("
+                .randy-heat-toggle:checked { background-color: rgba(53,143,240,0.23); box-shadow: inset 0 0 0 1px rgba(53,143,240,0.40); }
+                .randy-heat .heat-low { background-color: rgba(52,145,246,0.105); border-radius: 5px; }
+                .randy-heat .heat-mid { background-color: rgba(52,145,246,0.175); border-radius: 5px; }
+                .randy-heat .heat-high { background-color: rgba(52,145,246,0.26); border-radius: 5px; }
+            ");
+            gtk::style_context_add_provider_for_display(
+                &self.obj().display(),
+                &css,
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+            );
+            let table = self.table_view.downgrade();
+            heat.connect_toggled(move |button| {
+                let Some(table) = table.upgrade() else { return };
+                if button.is_active() {
+                    table.add_css_class("randy-heat");
+                } else {
+                    table.remove_css_class("randy-heat");
+                }
+                if std::env::var_os("MC_CHECK").is_some() {
+                    eprintln!("Heatmap {}", table.has_css_class("randy-heat"));
+                }
+            });
+            gio::Settings::new(crate::config::APP_ID)
+                .bind("apps-blue-heatmap", &heat, "active")
+                .build();
 
             let action_collapse_all = gio::SimpleAction::new("collapse-all", None);
             action_collapse_all.connect_activate({
@@ -327,7 +364,7 @@ impl AppsPage {
             apps_total.cpu_usage + other_total.cpu_usage,
             ram
         ));
-        imp.h2.set_tooltip_text(Some("RAM proporcional (PSS) cuando está disponible. Los subtotales incluyen todos los PID, incluso al buscar. Red TCP suma envío y recepción de conexiones visibles. No incluye UDP ni conexiones fugaces."));
+        imp.h2.set_tooltip_text(Some("Las filas Web comparten los recursos de Google Chrome. RAM proporcional (PSS) cuando está disponible. Los subtotales incluyen todos los PID, incluso al buscar. Red TCP suma envío y recepción de conexiones visibles. No incluye UDP ni conexiones fugaces."));
         if std::env::var_os("MC_CHECK").is_some() {
             eprintln!(
                 "Total {} PID, apps {} MiB, otros {} PID {} MiB, TCP {} B/s",

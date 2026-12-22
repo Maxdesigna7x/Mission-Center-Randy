@@ -35,8 +35,8 @@ for kind in scalable symbolic; do
     install -Dm644 "data/$dir/io.missioncenter.MissionCenter$suffix.svg" "$out/share/$dir/$id$suffix.svg"
 done
 install -m644 randy.desktop "$out/share/applications/$id.desktop"
-cargo rustc --locked --manifest-path subprojects/magpie/Cargo.toml -- -C opt-level=2
+CARGO_PROFILE_RELEASE_OPT_LEVEL=2 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 cargo build --locked --release --manifest-path subprojects/magpie/Cargo.toml
 cargo rustc --locked -- -C opt-level=2
-install -m755 subprojects/magpie/target/debug/magpie "$bundle/randy-magpie"
+install -m755 subprojects/magpie/target/release/magpie "$bundle/randy-magpie"
 install -m755 target/debug/missioncenter "$bundle/mission-center-randy"
 install -m644 COPYING "$bundle/COPYING"

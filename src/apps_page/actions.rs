@@ -35,7 +35,8 @@ macro_rules! new_action {
         let selected_item = $column_view.selected_item();
         action.set_enabled(
             selected_item.content_type() == ContentType::Process
-                || selected_item.content_type() == ContentType::App,
+                || (selected_item.content_type() == ContentType::App
+                    && !crate::web_apps::shared(&selected_item.id())),
         );
 
         $column_view.connect_selected_item_notify({
@@ -48,7 +49,8 @@ macro_rules! new_action {
                 let selected_item = column_view.selected_item();
                 action.set_enabled(
                     selected_item.content_type() == ContentType::Process
-                        || selected_item.content_type() == ContentType::App,
+                        || (selected_item.content_type() == ContentType::App
+                            && !crate::web_apps::shared(&selected_item.id())),
                 );
             }
         });
@@ -61,6 +63,9 @@ macro_rules! new_action {
                 };
 
                 let selected_item = column_view.selected_item();
+                if crate::web_apps::shared(&selected_item.id()) {
+                    return;
+                }
                 if selected_item.content_type() != ContentType::Process
                     && selected_item.content_type() != ContentType::App
                 {
@@ -122,7 +127,8 @@ pub fn action_details(column_view_frame: &TableView) -> gio::SimpleAction {
     let selected_item = column_view_frame.selected_item();
     action.set_enabled(
         selected_item.content_type() == ContentType::Process
-            || selected_item.content_type() == ContentType::App,
+            || (selected_item.content_type() == ContentType::App
+                && !crate::web_apps::shared(&selected_item.id())),
     );
 
     column_view_frame.connect_selected_item_notify({
@@ -135,7 +141,8 @@ pub fn action_details(column_view_frame: &TableView) -> gio::SimpleAction {
             let selected_item = column_view.selected_item();
             action.set_enabled(
                 selected_item.content_type() == ContentType::Process
-                    || selected_item.content_type() == ContentType::App,
+                    || (selected_item.content_type() == ContentType::App
+                        && !crate::web_apps::shared(&selected_item.id())),
             );
         }
     });
@@ -149,7 +156,8 @@ pub fn action_details(column_view_frame: &TableView) -> gio::SimpleAction {
 
             let selected_item = column_view_frame.selected_item();
             if selected_item.content_type() == ContentType::Process
-                || selected_item.content_type() == ContentType::App
+                || (selected_item.content_type() == ContentType::App
+                    && !crate::web_apps::shared(&selected_item.id()))
             {
                 let dialog = ProcessDetailsDialog::new(selected_item);
                 dialog.present(Some(&column_view_frame));

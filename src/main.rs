@@ -42,12 +42,14 @@ mod application;
 mod apps_page;
 mod first_run_dialog;
 mod i18n;
+mod history;
 mod magpie_client;
 mod performance_page;
 mod preferences;
 mod services_page;
 mod table_view;
 mod widgets;
+mod web_apps;
 mod window;
 
 #[macro_export]

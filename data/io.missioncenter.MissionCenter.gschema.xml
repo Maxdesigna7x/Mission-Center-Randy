@@ -297,6 +297,11 @@
             <summary>Per-device visibility overrides (semicolon-separated name:show or name:hide entries)</summary>
         </key>
 
+        <key name="apps-blue-heatmap" type="b">
+            <default>true</default>
+            <summary>Highlight high resource usage in the applications view</summary>
+        </key>
+
         <key name="first-time-running" type="b">
             <default>true</default>
             <summary>If it's your first time running Mission Center</summary>

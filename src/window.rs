@@ -334,6 +334,9 @@ mod imp {
         pub cached_refresh_ticks: Cell<u64>,
         pub global_scroll_ticks: Cell<u32>,
 
+        pub(super) latest: RefCell<Option<Readings>>,
+        pub(super) refresh_queued: Cell<bool>,
+        pub(super) closing: Cell<bool>,
         pub stored_readings: RefCell<Option<Readings>>,
         pub is_refreshing_paused: Cell<bool>,
         pub(super) services_refresh_counter: Cell<u8>,
@@ -378,6 +381,9 @@ mod imp {
                 cached_refresh_ticks: Cell::new(1),
                 global_scroll_ticks: Cell::new(1),
 
+                latest: Default::default(),
+                refresh_queued: Cell::new(false),
+                closing: Cell::new(false),
                 stored_readings: RefCell::new(None),
                 is_refreshing_paused: Cell::new(false),
                 services_refresh_counter: Cell::new(0),
@@ -447,6 +453,7 @@ mod imp {
                 self.obj().notify_services_page_active();
             }
 
+            self.queue_visible_table();
             self.obj().notify_info_button_visible();
             self.obj().notify_search_button_visible();
 
@@ -460,10 +467,32 @@ mod imp {
                 });
         }
 
+        // Share the newest snapshot across tabs and coalesce updates. Input
+        // (including close) takes precedence over GTK idle callbacks.
+        pub(super) fn queue_visible_table(&self) {
+            if self.closing.get() || self.performance_page_active.get()
+                || self.refresh_queued.replace(true) { return; }
+            let weak = self.obj().downgrade();
+            idle_add_local_once(move || {
+                let Some(window) = weak.upgrade() else { return };
+                let imp = window.imp();
+                imp.refresh_queued.set(false);
+                if imp.closing.get() || imp.is_refreshing_paused.get() { return; }
+                let Some(mut data) = imp.latest.take() else { return };
+                if imp.apps_page_active.get() {
+                    // AppsPage consumes the app map when grouping rows.
+                    let apps = data.running_apps.clone();
+                    imp.apps_page.update_readings(&mut data);
+                    data.running_apps = apps;
+                } else if imp.services_page_active.get() {
+                    imp.services_page.update_readings(&mut data);
+                }
+                imp.latest.replace(Some(data));
+            });
+        }
+
         pub(super) fn update_services(&self, readings: &mut Readings) -> bool {
             const SERVICES_REFRESH_COUNTER_MAX_FOR_EMPTY_LIST: u8 = 5;
-
-            let mut result = true;
 
             self.services_refresh_counter
                 .update(|c| c.saturating_add(1));
@@ -475,12 +504,12 @@ mod imp {
 
             if should_show_services_page {
                 self.services_stack_page.set_visible(true);
-                result &= self.services_page.update_readings(readings);
+
             } else {
                 self.services_stack_page.set_visible(false);
             }
 
-            result
+            true
         }
     }
 
@@ -1049,7 +1078,16 @@ mod imp {
         }
     }
 
-    impl WindowImpl for MissionCenterWindow {}
+    impl WindowImpl for MissionCenterWindow {
+        fn close_request(&self) -> Propagation {
+            let result = self.parent_close_request();
+            if result == Propagation::Proceed {
+                self.closing.set(true);
+                if let Ok(client) = app!().sys_info() { client.request_stop(); }
+            }
+            result
+        }
+    }
 
     impl ApplicationWindowImpl for MissionCenterWindow {}
 
@@ -1147,7 +1185,7 @@ impl MissionCenterWindow {
         });
     }
 
-    pub fn set_initial_readings(&self, mut readings: Readings) {
+    pub fn set_initial_readings(&self, readings: Readings) {
         let imp = self.imp();
 
         self.add_css_class("mission-center-window");
@@ -1161,36 +1199,6 @@ impl MissionCenterWindow {
         }
 
         imp.sidebar_stack.set_visible_child_name("content");
-
-        // Give services its own readings so the apps and services idles can both
-        // be queued before continue_reading() below, keeping them ahead of the
-        // first periodic refresh. Per-service process stats are skipped on this
-        // first batch and filled in by the next refresh; mem_info is copied so the
-        // swap column isn't left permanently hidden.
-        let mut services_readings = Readings::new();
-        services_readings.user_services = std::mem::take(&mut readings.user_services);
-        services_readings.system_services = std::mem::take(&mut readings.system_services);
-        services_readings.mem_info = readings.mem_info.clone();
-
-        idle_add_local_once({
-            let this = self.downgrade();
-            move || {
-                if let Some(this) = this.upgrade() {
-                    let imp = this.imp();
-                    imp.apps_page.update_readings(&mut readings);
-                }
-            }
-        });
-
-        idle_add_local_once({
-            let this = self.downgrade();
-            move || {
-                if let Some(this) = this.upgrade() {
-                    let imp = this.imp();
-                    imp.update_services(&mut services_readings);
-                }
-            }
-        });
 
         imp.performance_page
             .add_css_class("mission-center-performance-page");
@@ -1244,8 +1252,13 @@ impl MissionCenterWindow {
         }
 
         result &= this.performance_page.update_readings(readings);
-        result &= this.apps_page.update_readings(readings);
         result &= this.update_services(readings);
+        if !self.apps_page_active() {
+            // Disk ejection details still need process ownership on the performance page.
+            this.apps_page.imp().running_apps.replace(readings.running_apps.clone());
+        }
+        this.latest.replace(Some(std::mem::replace(readings, Readings::new())));
+        this.queue_visible_table();
 
         this.last_refresh.set(Self::get_current_timestamp());
 

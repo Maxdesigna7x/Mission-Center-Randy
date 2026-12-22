@@ -771,7 +771,25 @@ mod imp {
             &self,
             sort_list_model: impl IsA<gio::ListModel>,
         ) -> gtk::SingleSelection {
-            let selection_model = gtk::SingleSelection::new(Some(sort_list_model));
+            // Let the first screen paint before constructing off-screen cells.
+            // The limit is removed after the initial batch, including small lists.
+            let slice = gtk::SliceListModel::new(Some(sort_list_model), 0, 16);
+            let started = Cell::new(false);
+            slice.connect_items_changed(move |model, _, _, _| {
+                if model.n_items() < 16 || started.replace(true) { return; }
+                let weak = model.downgrade();
+                glib::idle_add_local(move || {
+                    let Some(slice) = weak.upgrade() else { return glib::ControlFlow::Break };
+                    let next = slice.size().saturating_add(16);
+                    if next >= 256 || slice.n_items() < slice.size() {
+                        slice.set_size(u32::MAX);
+                        return glib::ControlFlow::Break;
+                    }
+                    slice.set_size(next);
+                    glib::ControlFlow::Continue
+                });
+            });
+            let selection_model = gtk::SingleSelection::new(Some(slice));
             selection_model.set_autoselect(true);
 
             let this = self.obj().downgrade();
@@ -874,7 +892,13 @@ mod imp {
             let memory_used = mem_total.saturating_sub(mem_avail);
             let memory_usage = memory_used as f32 * 100. / mem_total as f32;
             let memory_usage = memory_usage.round() as u32;
-            let _ = write!(&mut buffer, "{}\n{}%", i18n("Memory"), memory_usage);
+            let _ = write!(
+                &mut buffer,
+                "{}\n{}% · {:.1} GiB",
+                i18n("Memory"),
+                memory_usage,
+                memory_used as f64 / 1073741824.0
+            );
             self.memory_column.set_title(Some(buffer.as_str()));
 
             buffer.clear();

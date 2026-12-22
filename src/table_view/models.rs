@@ -63,6 +63,7 @@ pub fn update_apps(
             .unwrap_or(false)
     });
 
+    let mut additions = Vec::new();
     for (_, app) in app_map
         .iter()
         .filter(|(id, _)| !does_exist.contains(id.as_str()))
@@ -74,9 +75,12 @@ pub fn update_apps(
             .id(&app.id)
             .name(&app.name)
             .build();
-        list.append(&row_model);
+        additions.push(row_model.clone());
 
         update_app(app, process_map, merged, app_icons, row_model);
+    }
+    if !additions.is_empty() {
+        list.splice(list.n_items(), 0, &additions);
     }
 }
 
@@ -126,6 +130,7 @@ pub fn update_processes(
             .unwrap_or(false)
     });
 
+    let mut additions = Vec::new();
     for process in pids
         .iter()
         .filter(|pid| !does_exist.contains(pid))
@@ -175,7 +180,7 @@ pub fn update_processes(
             .name(pretty_name)
             .command_line(&command_line)
             .build();
-        list.append(&row_model);
+        additions.push(row_model.clone());
 
         update_process(
             process_map,
@@ -188,6 +193,9 @@ pub fn update_processes(
             parent_service,
             model_map,
         );
+    }
+    if !additions.is_empty() {
+        list.splice(list.n_items(), 0, &additions);
     }
 }
 
@@ -225,6 +233,7 @@ pub fn update_services(
         !has_died.contains(&object.downcast_ref::<RowModel>().unwrap().service_id())
     });
 
+    let mut additions = Vec::new();
     for (_, service) in services
         .iter()
         .filter(|(_, serv)| !does_exist.contains(&serv.id))
@@ -240,7 +249,7 @@ pub fn update_services(
             .group(&service.group.clone().unwrap_or("".to_string()))
             .light_cached_icon(LightCachedIcon::StringPayload(service_icon(&service)))
             .build();
-        list.append(&row_model);
+        additions.push(row_model.clone());
 
         update_service(
             process_map,
@@ -251,6 +260,9 @@ pub fn update_services(
             use_merged_stats,
         )
     }
+    if !additions.is_empty() {
+        list.splice(list.n_items(), 0, &additions);
+    }
 }
 
 fn update_app(
@@ -260,6 +272,12 @@ fn update_app(
     app_icons: &mut HashMap<u32, LightCachedIcon>,
     row_model: RowModel,
 ) {
+    if crate::web_apps::shared(&app.id) {
+        if std::env::var_os("MC_CHECK").is_some() {
+            eprintln!("{} · recursos en Chrome", app.name);
+        }
+        return;
+    }
     let primary_processes = primary_processes(app, process_map);
 
     let list = row_model.children();

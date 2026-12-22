@@ -24,19 +24,26 @@ use std::hash::Hash;
 use adw::glib::Bytes;
 use adw::{gdk, gio};
 use gtk::gdk_pixbuf::Pixbuf;
-use gtk::prelude::WidgetExt;
+use gtk::prelude::*;
+use std::{cell::RefCell, rc::Rc};
 use gtk::Image;
 
 use magpie_types::apps::icon::Icon;
 
 use crate::app;
 
+#[derive(Default)]
+pub struct ImageCache {
+    decoded: HashMap<i32, Option<Pixbuf>>,
+    pending: HashMap<i32, Vec<(gtk::glib::WeakRef<Image>, gio::ThemedIcon)>>,
+}
+
 #[derive(Default, Clone)]
 pub enum CachedIcon {
     #[default]
     Empty,
     Id(String),
-    CachedData((Bytes, HashMap<i32, Option<Pixbuf>>)),
+    CachedData((Bytes, Rc<RefCell<ImageCache>>)),
 }
 
 /// A light-weight version of CachedIcon that tells you where to find the real icon rather than
@@ -98,38 +105,47 @@ impl CachedIcon {
             true
         }
 
-        fn create_img_cache(bytes: &Bytes, width: i32) -> Option<Pixbuf> {
-            let input_stream = gio::MemoryInputStream::from_bytes(bytes);
-
-            Pixbuf::from_stream_at_scale(&input_stream, width, -1, true, None::<&gio::Cancellable>)
-                .ok()
-        }
-
         match self {
             Self::Empty => Self::apply_blank(image),
             Self::Id(id) => Self::set_icon_from_stringlike(image, &id),
             Self::CachedData((img, caches)) => {
                 let width = width * image.scale_factor().max(1);
-                let pixbuf = match caches.get(&width) {
-                    Some(pixbuf) => pixbuf,
-                    None => {
-                        let out = create_img_cache(img, width);
-
-                        caches.insert(width, out);
-
-                        caches.get(&width).unwrap()
-                    }
-                };
-
-                if pixbuf.is_some() {
-                    apply_buf(image, pixbuf.as_ref());
-
-                    true
-                } else {
-                    Self::apply_blank(image);
-
-                    false
+                if let Some(buf) = caches.borrow().decoded.get(&width).cloned() {
+                    return match buf {
+                        Some(buf) => apply_buf(image, Some(&buf)),
+                        None => Self::apply_blank(image),
+                    };
                 }
+
+                // A row may have been recycled before its icon finishes decoding.
+                // Compare GObject identity with this request's placeholder.
+                let placeholder = gio::ThemedIcon::new("application-x-executable");
+                image.set_from_gicon(&placeholder);
+                let cache = caches.clone();
+                {
+                    let mut state = cache.borrow_mut();
+                    let pending = state.pending.entry(width).or_default();
+                    pending.push((image.downgrade(), placeholder));
+                    if pending.len() > 1 { return true; }
+                }
+                let stream = gio::MemoryInputStream::from_bytes(img);
+                Pixbuf::from_stream_at_scale_async(&stream, width, -1, true,
+                    None::<&gio::Cancellable>, move |result| {
+                        let buf = result.ok();
+                        let pending = {
+                            let mut state = cache.borrow_mut();
+                            state.decoded.insert(width, buf.clone());
+                            state.pending.remove(&width).unwrap_or_default()
+                        };
+                        for (weak, token) in pending {
+                            if let Some(image) = weak.upgrade() {
+                                if image.gicon().as_ref() == Some(token.upcast_ref()) {
+                                    if let Some(buf) = buf.as_ref() { apply_buf(&image, Some(buf)); }
+                                }
+                            }
+                        }
+                    });
+                true
             }
         }
     }

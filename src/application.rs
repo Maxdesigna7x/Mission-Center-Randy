@@ -226,6 +226,18 @@ glib::wrapper! {
 
 impl MissionCenterApplication {
     pub fn apply_app_icon(&self, image: &Image, app_id: String, width: i32) -> bool {
+        if let Some(id) = app_id.strip_prefix("web:") {
+            if let Some(icon) = crate::web_apps::desktop(id)
+                .and_then(|info| info.string("Desktop Entry", "Icon").ok())
+            {
+                if icon.starts_with('/') {
+                    image.set_from_gicon(&gio::FileIcon::new(&gio::File::for_path(icon.as_str())));
+                } else {
+                    image.set_icon_name(Some(&icon));
+                }
+                return true;
+            }
+        }
         let this = self.imp();
 
         // if it was default::default, then this has no side effects and we can safely return
@@ -323,34 +335,6 @@ impl MissionCenterApplication {
         }
 
         self.imp().apps_icons_cache.set(Some(old));
-    }
-
-    pub fn missing_icons(&self, mut appids: Vec<&String>) -> Option<Vec<String>> {
-        let this = self.imp();
-        let icons = this.apps_icons_cache.take();
-
-        this.apps_icons_cache.set(icons.clone());
-
-        let Some(apps) = icons else {
-            return Some(appids.drain(..).map(|app_id| app_id.to_string()).collect());
-        };
-
-        let out: Vec<_> = appids
-            .drain(..)
-            .filter_map(|appid| {
-                if !apps.contains_key(appid) {
-                    Some(appid.clone())
-                } else {
-                    None
-                }
-            })
-            .collect();
-
-        if out.is_empty() {
-            None
-        } else {
-            Some(out)
-        }
     }
 
     pub fn setup_animations(&self) {

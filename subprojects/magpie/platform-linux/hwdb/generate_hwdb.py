@@ -52,5 +52,6 @@ for filename in args.files:
 cursor.execute("INSERT INTO key_len (key, value) VALUES (?, ?)", ('min', key_len_min))
 cursor.execute("INSERT INTO key_len (key, value) VALUES (?, ?)", ('max', key_len_max))
 
+cursor.execute("CREATE INDEX IF NOT EXISTS models_prefix ON models(key COLLATE NOCASE)")
 conn.commit()
 conn.close()

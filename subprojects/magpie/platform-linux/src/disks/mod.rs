@@ -121,6 +121,7 @@ impl magpie_platform::disks::DisksCache for DisksCache {
 
         let mut new_wrappers: HashMap<_, _> = Default::default();
 
+        let mut pending = Vec::new();
         'outer: for entry in dir.filter_map(Result::ok) {
             let file_name = entry.file_name();
             let disk_id = file_name.to_string_lossy();
@@ -137,19 +138,25 @@ impl magpie_platform::disks::DisksCache for DisksCache {
                 }
             }
 
-            let mut disk_wrapper = match self.disk_wrappers.remove(disk_id) {
-                Some(d) => d,
-                None => {
-                    if let Some((udisks2, object)) = udisks2
-                        .and_then(|client| util::object(client, disk_id).map(|obj| (client, obj)))
-                    {
-                        sync!(rt, DiskWrapper::new(disk_id, udisks2, object))
-                    } else {
-                        continue;
+            let existing = self.disk_wrappers.remove(disk_id);
+            let id = disk_id.to_owned();
+            pending.push(async move {
+                let wrapper = match existing {
+                    Some(w) => w,
+                    None => {
+                        let client = udisks2?;
+                        let object = util::object(client, &id)?;
+                        DiskWrapper::new(&id, client, object).await
                     }
-                }
-            };
+                };
+                Some((id, wrapper))
+            });
+        }
 
+        // Overlap independent UDisks queries without publishing partial disk lists.
+        let wrappers = sync!(rt, futures::future::join_all(pending));
+        for (id, mut disk_wrapper) in wrappers.into_iter().flatten() {
+            let disk_id = id.as_str();
             disk_wrapper.update_stats();
 
             sync!(rt, disk_wrapper.update_disk_obj(udisks2));

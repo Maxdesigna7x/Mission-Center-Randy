@@ -82,8 +82,8 @@ impl NetworkWrapper {
             }
         };
 
-        conn.kind = match sync!(rt, device_proxy.get_property::<u64>("DeviceType")) {
-            Ok(p) => util::connection_kind_from_nm_id(p),
+        conn.kind = match sync!(rt, device_proxy.get_property::<u32>("DeviceType")) {
+            Ok(p) => util::connection_kind_from_nm_id(p.into()),
             Err(e) => {
                 log::warn!("Failed to get DeviceType for {iface}: {e}");
                 util::connection_kind_from_name(iface)

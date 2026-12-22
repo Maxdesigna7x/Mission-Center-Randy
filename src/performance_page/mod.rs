@@ -140,6 +140,7 @@ mod imp {
 
         breakpoint_applied: Cell<bool>,
 
+        gpu_history: Cell<Vec<(String, f32)>>,
         pages: Cell<Vec<Pages>>,
         pub summary_graphs: Cell<HashMap<SummaryGraph, gtk::DragSource>>,
 
@@ -165,6 +166,7 @@ mod imp {
 
                 breakpoint_applied: Cell::new(false),
 
+                gpu_history: Cell::new(Vec::new()),
                 pages: Cell::new(Vec::new()),
                 summary_graphs: Cell::new(HashMap::new()),
 
@@ -1547,6 +1549,18 @@ mod imp {
                 1.,
             ));
             page.set_static_information(index, gpu);
+            // GPU enumeration can finish after the first display frame.
+            let backlog = self.gpu_history.take();
+            if index.is_none() && !backlog.is_empty() {
+                let mut count=0;
+                for (name, value) in backlog {
+                    if gpu.device_name.as_deref() != Some(name.as_str()) {continue}
+                    summary.graph_widget().add_data_point(vec![vec![value]]);
+                    page.imp().graph_utilization.add_data_point(vec![vec![value]]);
+                    count+=1;
+                }
+                gtk::glib::g_debug!("MissionCenter::Perf","Sidebar history GPU: {count}");
+            }
 
             self.configure_page(&page);
 
@@ -1894,6 +1908,50 @@ mod imp {
             }
         }
 
+        fn seed_history(&self, pages: &[Pages], readings: &crate::magpie_client::Readings) {
+            let settings = settings!();
+            let interval = settings.uint64("app-update-interval-u64") as f64 * crate::application::INTERVAL_STEP;
+            let capacity = settings.int("performance-page-data-points").max(1) as usize;
+            let frames = crate::history::slots(&readings.history, interval, capacity);
+            let mut counts = [0usize;2];
+            self.gpu_history.set(frames.iter().filter_map(|frame| {
+                let value = frame.gpu.filter(|v| (0.0..=100.).contains(v))?;
+                Some((frame.name.clone(), value))
+            }).collect());
+            for page in pages {
+                match page {
+                    Pages::Cpu((summary, cpu)) => {
+                        let widgets = cpu.imp().graph_widgets.take();
+                        let cores = readings.cpu.core_usage_percent.len();
+                        if widgets.len() == cores + 2 {
+                            for frame in &frames {
+                                let Some(v) = frame.cpu_for(cores) else {continue};
+                                summary.graph_widget().add_data_point(vec![vec![v[0][0]]]);
+                                widgets[0].add_data_point(vec![vec![v[0][0]],vec![v[0][1]]]);
+                                widgets[1].add_data_point(vec![v[1..].iter().map(|x|x[0]).collect()]);
+                                for (w, pair) in widgets[2..].iter().zip(&v[1..]) {
+                                    w.add_data_point(vec![vec![pair[0]],vec![pair[1]]]);
+                                }
+                                counts[0]+=1;
+                            }
+                        }
+                        cpu.imp().graph_widgets.set(widgets);
+                    }
+                    Pages::Memory((summary, memory)) => {
+                        for frame in &frames {
+                            let [total,used,committed,dirty]=frame.memory;
+                            if total != readings.mem_info.mem_total || used>total || dirty>total {continue}
+                            summary.graph_widget().add_data_point(vec![vec![committed as f32],vec![used as f32]]);
+                            memory.imp().usage_graph.add_data_point(vec![vec![committed as f32],vec![dirty as f32],vec![used as f32]]);
+                            counts[1]+=1;
+                        }
+                    }
+                    _=>{}
+                }
+            }
+            gtk::glib::g_debug!("MissionCenter::Perf","Sidebar history CPU/RAM: {:?}",counts);
+        }
+
         pub fn set_up_pages(
             this: &super::PerformancePage,
             readings: &crate::magpie_client::Readings,
@@ -1905,6 +1963,7 @@ mod imp {
             this.set_up_memory_page(&mut pages, &readings);
             this.set_up_disk_pages(&mut pages, &readings);
             this.set_up_network_pages(&mut pages, &readings);
+            this.seed_history(&pages, readings);
             this.set_up_gpu_pages(&mut pages, &readings);
             this.set_up_fan_pages(&mut pages, &readings);
             this.set_up_battery_pages(&mut pages, &readings);

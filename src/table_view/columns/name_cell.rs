@@ -133,6 +133,9 @@ mod imp {
             self.sig_name.set(Some(sig_name));
             self.name.set_label(&model.name());
 
+            self.name.set_tooltip_text(if crate::web_apps::shared(&model.id()) {
+                Some("Aplicación web. Sus recursos se incluyen en Google Chrome. Cierra la ventana para salir.")
+            } else { None });
             let sig_content_type = model.connect_content_type_notify({
                 let this = this.clone();
                 move |model| {

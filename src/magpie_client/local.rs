@@ -68,9 +68,53 @@ impl Sample {
             r.network_stats_error =
                 Some(super::NetworkStatsError::LibraryMissing(Default::default()));
         }
+        crate::web_apps::refresh(r);
+        // Launchers and systemd-run may not supply a GNOME desktop scope.
+        let mine = std::process::id();
+        if r.running_processes.contains_key(&mine) {
+            let id = crate::config::APP_ID;
+            r.running_apps
+                .entry(id.to_string())
+                .or_insert_with(|| super::App {
+                    id: id.into(),
+                    name: "Mission Center Randy".into(),
+                    command: "mission-center-randy".into(),
+                    pids: vec![],
+                })
+                .pids
+                .push(mine);
+        }
+        // Our side-by-side install uses a shell launcher and a different executable.
+        let task_manager =
+            gtk::glib::home_dir().join(".local/opt/linux-task-manager/bin/missioncenter");
+        for p in r
+            .running_processes
+            .values()
+            .filter(|p| std::path::Path::new(&p.exe) == task_manager)
+        {
+            let id = "io.github.stephenlovino.TaskManager";
+            if let Some(info) = crate::web_apps::desktop(id) {
+                let Ok(name) = info.string("Desktop Entry", "Name") else {
+                    continue;
+                };
+                r.running_apps
+                    .entry(id.to_string())
+                    .or_insert_with(|| super::App {
+                        id: id.into(),
+                        name: name.into(),
+                        command: p.exe.clone(),
+                        pids: vec![],
+                    })
+                    .pids
+                    .push(p.pid);
+            }
+        }
         // A launcher and an Electron browser may end up in different scopes.
-        // Match the scope's launch PID only if its executable matches the desktop entry.
+        // Check the executable or the explicit class of the launched profile.
         for app in r.running_apps.values_mut() {
+            if crate::web_apps::shared(&app.id) {
+                continue;
+            }
             let cmd = app
                 .command
                 .split_whitespace()
@@ -95,7 +139,9 @@ impl Sample {
                 if let Some(p) = r.running_processes.get(&launch) {
                     if !p.exe.is_empty()
                         && p.exe.rsplit('/').next().is_some_and(|n| {
-                            n.eq_ignore_ascii_case(cmd) || n.eq_ignore_ascii_case(&app.name)
+                            n.eq_ignore_ascii_case(cmd)
+                                || n.eq_ignore_ascii_case(&app.name)
+                                || matches_class(&app.id, &p.cmd)
                         })
                     {
                         extra.push(launch);
@@ -118,6 +164,23 @@ impl Sample {
     }
 }
 
+fn matches_class(id: &str, cmd: &[String]) -> bool {
+    let mut args = cmd.iter().flat_map(|s| s.split_ascii_whitespace());
+    !args.clone().any(|s| s.starts_with("--type="))
+        && args.any(|a| {
+            a.strip_prefix("--class=")
+                .is_some_and(|v| v.eq_ignore_ascii_case(id))
+        })
+}
+#[test]
+fn independent_profiles() {
+    let mut args = vec!["ChatGPT".into(), "--class=codex-cuenta-2".into()];
+    assert!(matches_class("codex-cuenta-2", &args));
+    assert!(matches_class("codex-cuenta-2", &[args.join(" ")]));
+    assert!(!matches_class("chatgpt", &args));
+    args.push("--type=renderer".into());
+    assert!(!matches_class("codex-cuenta-2", &args));
+}
 #[test]
 fn shared_socket_counted_once() {
     let map = sockets("users:((a,pid=42,fd=1),(a,pid=40,fd=3)) ino:99 bytes_sent:123 bytes_received:456\nino:88 bytes_sent:5");

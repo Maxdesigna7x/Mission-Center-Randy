@@ -2,9 +2,11 @@
 
 Monitor de recursos para Linux basado en [Mission Center 1.2.0](https://gitlab.com/mission-center-devs/mission-center/-/tree/v1.2.0). Esta edición nativa para Arch Linux tiene su propio ejecutable, recolector, base de datos de hardware, traducciones, configuración y acceso de escritorio. Puede convivir con la aplicación original o funcionar sin ella.
 
+La versión **1.2.0-randy.6** incorpora la carga progresiva de tablas, la caché de dispositivos, el mapa de calor y el historial opcional de [Resource Sidebar](https://github.com/Maxdesigna7x/resource-sidebar). Consulta los [detalles de rendimiento](RENDIMIENTO.md).
+
 ## Instalar en Arch Linux
 
-Se necesita internet para descargar dependencias de compilación. Desde una cuenta con acceso al repositorio privado, instala las herramientas y compila como usuario normal.
+Se necesita internet para descargar dependencias de compilación. Instala las herramientas y compila como usuario normal.
 
 ```bash
 sudo pacman -S --needed base-devel git rust cmake blueprint-compiler gettext libxml2 python gtk4 libadwaita mesa libdrm systemd iproute2 dconf

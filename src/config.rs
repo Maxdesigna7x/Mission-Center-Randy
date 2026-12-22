@@ -1,4 +1,4 @@
-pub static VERSION: &str = "1.2.0-randy.1";
+pub static VERSION: &str = "1.2.0-randy.6";
 pub static GETTEXT_PACKAGE: &str = "mission-center-randy";
 pub static APP_ID: &str = "io.github.Maxdesigna7x.MissionCenterRandy";
 

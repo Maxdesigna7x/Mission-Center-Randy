@@ -85,6 +85,7 @@ fn flatpak_app_path() -> &'static str {
 }
 
 enum Message {
+    Stop,
     ContinueReading,
     UpdateCoreCountAffectsPercentages(bool),
     TerminateProcesses(Vec<Pid>),
@@ -121,6 +122,7 @@ enum Response {
 
 #[derive(Debug)]
 pub struct Readings {
+    pub history: Vec<crate::history::Point>,
     pub cpu: Cpu,
     pub mem_info: Memory,
     pub mem_devices: Vec<MemoryDevice>,
@@ -142,6 +144,7 @@ pub struct Readings {
 impl Readings {
     pub fn new() -> Self {
         Self {
+            history: Vec::new(),
             cpu: Default::default(),
             mem_info: Memory::default(),
             mem_devices: vec![],
@@ -173,8 +176,7 @@ pub struct MagpieClient {
 
 impl Drop for MagpieClient {
     fn drop(&mut self) {
-        self.refresh_thread_running
-            .store(false, atomic::Ordering::Release);
+        self.request_stop();
 
         if let Some(refresh_thread) = std::mem::take(&mut self.refresh_thread) {
             refresh_thread
@@ -222,6 +224,11 @@ impl MagpieClient {
             sender: tx,
             receiver: resp_rx,
         }
+    }
+
+    pub fn request_stop(&self) {
+        self.refresh_thread_running.store(false, atomic::Ordering::Release);
+        let _ = self.sender.send(Message::Stop);
     }
 
     pub fn set_update_speed(&self, speed: u64) {
@@ -730,6 +737,7 @@ impl MagpieClient {
     ) -> bool {
         match rx.recv_timeout(timeout) {
             Ok(message) => match message {
+                Message::Stop => return false,
                 Message::ContinueReading => {
                     g_warning!(
                         "MissionCenter::SysInfo",
@@ -869,61 +877,45 @@ impl MagpieClient {
         let magpie = Client::new();
         magpie.start();
 
-        let (running_processes, network_stats_error) = magpie.processes();
+        // Hardware first. The normal loop immediately follows with the first full
+        // process sample, including PSS, TCP, web apps, icons and services.
         let mut sample = local::Sample::default();
-        let mut readings = Readings {
-            running_processes,
-            network_stats_error,
-            running_apps: magpie.apps(),
-            disks_info: magpie.disks_info(),
-            gpus: magpie.gpus(),
+        let mut readings = Readings::new();
+        let mut initial = Readings {
             cpu: magpie.cpu(),
             mem_info: magpie.memory(),
+            disks_info: magpie.disks_info(),
+            gpus: magpie.gpus(),
             mem_devices: magpie.memory_devices(),
             fans: magpie.fans_info(),
             batteries: magpie.batteries_info(),
             network_connections: magpie.network_connections(),
-            user_services: magpie.user_services(),
-            system_services: magpie.system_services(),
+            ..Readings::new()
         };
-        sample.refresh(&mut readings);
-
-        readings
-            .disks_info
-            .sort_unstable_by(|d1, d2| d1.id.cmp(&d2.id));
-
-        let mut app_icons =
-            magpie.app_icons(readings.running_apps.keys().map(|k| k.clone()).collect());
-
-        idle_add_once({
-            let initial_readings = Readings {
-                cpu: readings.cpu.clone(),
-                mem_info: readings.mem_info.clone(),
-                mem_devices: std::mem::take(&mut readings.mem_devices),
-                disks_info: std::mem::take(&mut readings.disks_info),
-                fans: std::mem::take(&mut readings.fans),
-                batteries: std::mem::take(&mut readings.batteries),
-                network_connections: std::mem::take(&mut readings.network_connections),
-                gpus: std::mem::take(&mut readings.gpus),
-                running_apps: std::mem::take(&mut readings.running_apps),
-                running_processes: std::mem::take(&mut readings.running_processes),
-                network_stats_error: std::mem::take(&mut readings.network_stats_error),
-                user_services: std::mem::take(&mut readings.user_services),
-                system_services: std::mem::take(&mut readings.system_services),
-            };
-
-            let initial_icons = std::mem::take(&mut app_icons);
-
-            move || {
-                app!().set_app_icons(initial_icons);
-                app!().set_initial_readings(initial_readings);
-                app!().setup_animations();
+        initial.history = crate::history::read().unwrap_or_default();
+        if let Some(cpu) = initial.history.last().and_then(|p| p.cpu_for(initial.cpu.core_usage_percent.len())) {
+            initial.cpu.total_usage_percent = cpu[0][0];
+            initial.cpu.kernel_usage_percent = cpu[0][1];
+            initial.cpu.core_usage_percent = cpu[1..].iter().map(|v| v[0]).collect();
+            initial.cpu.core_kernel_usage_percent = cpu[1..].iter().map(|v| v[1]).collect();
+        }
+        initial.disks_info.sort_unstable_by(|a,b| a.id.cmp(&b.id));
+        let active = running.clone();
+        let mut pending = Some(initial);
+        gtk::glib::idle_add_full(gtk::glib::Priority::HIGH_IDLE, move || {
+            if active.load(atomic::Ordering::Acquire) {
+                if let Some(initial) = pending.take() {
+                    app!().set_initial_readings(initial);
+                    app!().setup_animations();
+                }
             }
+            gtk::glib::ControlFlow::Break
         });
 
         loop {
             match rx.recv() {
                 Ok(message) => match message {
+                    Message::Stop => return,
                     Message::ContinueReading => {
                         break;
                     }
@@ -942,6 +934,7 @@ impl MagpieClient {
             }
         }
 
+        let mut known_icons = std::collections::HashSet::<String>::new();
         'read_loop: while running.load(atomic::Ordering::Acquire) {
             let loop_start = std::time::Instant::now();
 
@@ -1034,13 +1027,18 @@ impl MagpieClient {
                 timer.elapsed()
             );
 
-            if let Some(missing) = app!().missing_icons(readings.running_apps.keys().collect()) {
-                let app_icons = magpie.app_icons(missing);
-
-                if !app_icons.is_empty() {
-                    idle_add_once({
-                        move || {
-                            app!().merge_app_icons(app_icons);
+            // Never access GTK's icon map from the sampling thread.
+            let missing: Vec<_> = readings.running_apps.keys()
+                .filter(|id| !crate::web_apps::shared(id) && !known_icons.contains(*id))
+                .cloned().collect();
+            if !missing.is_empty() {
+                let icons = magpie.app_icons(missing);
+                if !icons.is_empty() {
+                    known_icons.extend(icons.keys().cloned());
+                    let active = running.clone();
+                    idle_add_once(move || {
+                        if active.load(atomic::Ordering::Acquire) {
+                            app!().merge_app_icons(icons);
                         }
                     });
                 }
@@ -1055,7 +1053,9 @@ impl MagpieClient {
             }
 
             idle_add_once({
+                let active = running.clone();
                 let mut new_readings = Readings {
+                    history: Vec::new(),
                     cpu: readings.cpu.clone(),
                     mem_info: readings.mem_info.clone(),
                     mem_devices: readings.mem_devices.clone(),
@@ -1072,6 +1072,7 @@ impl MagpieClient {
                 };
 
                 move || {
+                    if !active.load(atomic::Ordering::Acquire) { return; }
                     let app = app!();
                     let now = std::time::Instant::now();
                     let timer = std::time::Instant::now();

@@ -86,20 +86,8 @@ macro_rules! label_cell_factory {
             };
 
             let label = LabelCell::new();
-            let expander = gtk::TreeExpander::new();
-            expander.set_child(Some(&label));
-
-            expander.set_hide_expander(true);
-            expander.set_indent_for_icon(false);
-            expander.set_indent_for_depth(false);
-            expander.set_halign(gtk::Align::End);
-
-            list_item.set_child(Some(&expander));
-
-            unsafe {
-                list_item.set_data("expander", expander);
-                list_item.set_data("label", label);
-            }
+            label.set_hexpand(true);
+            list_item.set_child(Some(&label));
         });
 
         factory.connect_bind(move |_, list_item| {
@@ -114,28 +102,16 @@ macro_rules! label_cell_factory {
                 return;
             };
 
-            let expander = unsafe {
-                list_item
-                    .data::<gtk::TreeExpander>("expander")
-                    .unwrap_unchecked()
-                    .as_ref()
-            };
-            expander.set_list_row(Some(&row));
-
-            let Some(model) = expander
-                .item()
-                .and_then(|item| item.downcast::<RowModel>().ok())
-            else {
+            let Some(model) = row.item().and_then(|item| item.downcast::<RowModel>().ok()) else {
                 return;
             };
+            let Some(label) = list_item.child().and_downcast::<LabelCell>() else { return; };
 
-            let label = unsafe {
-                list_item
-                    .data::<LabelCell>("label")
-                    .unwrap_unchecked()
-                    .as_ref()
-            };
-
+            if model.content_type() == ContentType::App && crate::web_apps::shared(&model.id()) {
+                label.remove_css_class("heading");
+                label.set_label(if $property == "pid" { "Web" } else { "—" });
+                return;
+            }
             let total = model.content_type() == ContentType::SectionHeader
                 && model.id().starts_with("total-")
                 && $property != "pid";
@@ -163,31 +139,8 @@ macro_rules! label_cell_factory {
                 return;
             };
 
-            let expander = unsafe {
-                list_item
-                    .data::<gtk::TreeExpander>("expander")
-                    .unwrap_unchecked()
-                    .as_ref()
-            };
-            expander.set_list_row(None);
-
-            let label = unsafe {
-                list_item
-                    .data::<LabelCell>("label")
-                    .unwrap_unchecked()
-                    .as_ref()
-            };
-            label.unbind();
-        });
-
-        factory.connect_teardown(|_, list_item| {
-            let Some(list_item) = list_item.downcast_ref::<gtk::ListItem>() else {
-                return;
-            };
-
-            unsafe {
-                let _ = list_item.steal_data::<gtk::TreeExpander>("expander");
-                let _ = list_item.steal_data::<gtk::Label>("label");
+            if let Some(label) = list_item.child().and_downcast::<LabelCell>() {
+                label.unbind();
             }
         });
 
@@ -222,7 +175,13 @@ pub fn adjust_view_header_alignment(column_view_titlebar: Option<gtk::Widget>) {
         }
 
         container.set_hexpand(true);
-        container.set_width_request(75);
+        container.set_width_request(
+            if label.label().split('\n').next() == Some(i18n("Memory").as_str()) {
+                128
+            } else {
+                75
+            },
+        );
         label.set_halign(gtk::Align::End);
         label.set_justify(gtk::Justification::Right);
 

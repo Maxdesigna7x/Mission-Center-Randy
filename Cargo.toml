@@ -9,6 +9,8 @@ authors = [
 edition = "2021"
 
 [dependencies]
+serde_json = "1"
+serde = {version="1",features=["derive"]}
 arrayvec = "0.7"
 bitfield = "0.19.4"
 nng-c = "1.11"

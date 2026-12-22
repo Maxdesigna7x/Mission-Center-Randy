@@ -38,7 +38,7 @@ pub fn split(
             other.insert(pid);
         }
     }
-    apps.retain(|_, a| !a.pids.is_empty());
+    apps.retain(|id, a| !a.pids.is_empty() || crate::web_apps::shared(id));
     other
 }
 
@@ -83,4 +83,31 @@ fn nested_apps_and_disconnected_processes() {
     assert_eq!(processes[&2].children, vec![4]);
     assert_eq!(apps["a"].pids.len(), 2);
     assert_eq!(apps["b"].pids, vec![3]);
+}
+
+#[test]
+fn web_windows_do_not_own_shared_processes() {
+    let id = "web:chrome-test";
+    let mut apps = HashMap::from([
+        (id.to_string(), App::default()),
+        (
+            "browser".into(),
+            App {
+                pids: vec![1, 1],
+                ..Default::default()
+            },
+        ),
+        ("stale".into(), App::default()),
+    ]);
+    let mut ps = HashMap::from([(
+        1,
+        Process {
+            pid: 1,
+            ..Default::default()
+        },
+    )]);
+    assert!(split(&mut apps, &mut ps).is_empty());
+    assert_eq!(apps.len(), 2);
+    assert!(apps[id].pids.is_empty());
+    assert_eq!(apps["browser"].pids, vec![1]);
 }
